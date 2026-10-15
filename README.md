@@ -199,3 +199,43 @@ means a malicious or mistaken ConfigMap value could point a server at an
 arbitrary internal address. Every server validates the value starts with
 `http://` or `https://` before using it — a minimal check, but it's there on
 purpose, not an oversight to clean up.
+
+## Thanks
+
+This is mostly glue and deployment plumbing around other people's real work:
+
+- [MCP-Telecom](https://github.com/Avinash-Amudala/MCP-Telecom), by Avinash
+  Amudala — the actual device-CLI server. `mcp/mcp-telecom/` is a vendored,
+  modified copy (MIT license, see `mcp/mcp-telecom/NOTICE`); all the real
+  SSH/NETCONF/SNMP-to-network-device work is his, not ours.
+- [NextGCore](https://github.com/NextgCoreLab/nextgcore) and
+  [nextgsim](https://github.com/NextgCoreLab/nextgsim) — the real 5G core
+  implementation behind NWDAF/UDR, and the gNB/UE simulator we tried (and
+  couldn't get working against this particular core build, see the AMF/NGAP
+  note above).
+- [Containerlab](https://containerlab.dev/) and
+  [Clabernetes](https://github.com/srl-labs/clabernetes) (both SRL Labs) —
+  the network-topology tooling and its Kubernetes operator that make the
+  Nokia SR Linix lab possible at all, and [Nokia SR
+  Linux](https://www.nokia.com/ip-networks/service-router-linux-NOS/) itself
+  for shipping a freely distributable, genuinely real NOS image.
+- [Netmiko](https://github.com/ktbyers/netmiko) — the multi-vendor device
+  CLI library `mcp-telecom` builds on.
+- [FastMCP](https://github.com/jlowin/fastmcp) — the Python MCP server
+  framework every server here (except `mcp-telecom`, which predates and
+  doesn't use it) is generated against.
+- [Prism](https://github.com/stoplightio/prism) — the OpenAPI mock server
+  behind TMF621/628/642 and CAMARA.
+- [TM Forum Open APIs](https://github.com/tmforum-apis),
+  [CAMARA Project](https://github.com/camaraproject), and 3GPP specs via
+  [jdegre/5GC_APIs](https://github.com/jdegre/5GC_APIs) — the real,
+  versioned specs every mock and every MCP tool schema here is generated
+  from, not invented.
+- Red Hat's MCP Gateway operator, [Kuadrant](https://kuadrant.io/)/Authorino,
+  and [Istio](https://istio.io/)/OpenShift Service Mesh — the auth and
+  routing layer that makes one gateway, one JWT, in front of all of this
+  actually work.
+
+And thanks to whoever on the team ends up debugging the next node failure
+or vendor-syntax mismatch here — the README above exists so you don't have
+to rediscover these the hard way.
