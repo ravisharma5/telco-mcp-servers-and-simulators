@@ -5,8 +5,8 @@ jobs, network analytics, device location, authentication subscription data,
 and read-only CLI access to real network devices — fronted by a single MCP
 Gateway with JWT auth, backed by a mix of OpenAPI mock servers and one real
 simulated network lab. This is the tool layer the
-[SDG pipeline](../telco-tool-calling-sdg-pipeline) generates its training
-data against.
+[SDG pipeline](https://github.com/ravisharma5/telco-tool-calling-sdg-pipeline)
+generates its training data against.
 
 ## How it fits together
 
@@ -172,7 +172,10 @@ UE session data to report on. Deploying a gNB/UE simulator
 investigated and abandoned — it can't register with an AMF that isn't
 listening, and that isn't a config problem, it's unimplemented behavior in
 the NF binary itself. If your seed scenarios ask NWDAF for anything beyond
-`NF_LOAD`, expect empty results on this deployment.
+`NF_LOAD`, expect empty results on this deployment — the
+[SDG pipeline](https://github.com/ravisharma5/telco-tool-calling-sdg-pipeline)'s
+`seed-scenarios.yaml` already narrows its NWDAF scenario to `NF_LOAD` only
+for exactly this reason.
 
 ### An h2c client bug silently broke every NWDAF call in production
 
