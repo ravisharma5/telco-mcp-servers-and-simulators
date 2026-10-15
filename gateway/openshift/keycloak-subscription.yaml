@@ -1,0 +1,22 @@
+# Red Hat build of Keycloak Operator
+# Provides the Keycloak CRD for deploying Keycloak instances
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: keycloak-og
+  namespace: <your-gateway-namespace>
+spec:
+  targetNamespaces:
+  - <your-gateway-namespace>
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: rhbk-operator
+  namespace: <your-gateway-namespace>
+spec:
+  channel: stable-v26
+  installPlanApproval: Automatic
+  name: rhbk-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace

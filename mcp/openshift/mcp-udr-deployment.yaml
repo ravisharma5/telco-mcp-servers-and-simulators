@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-udr
+  namespace: <your-mcp-namespace>
+  labels:
+    app: mcp-udr
+    layer: mcp
+    domain: udr
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-udr
+  template:
+    metadata:
+      labels:
+        app: mcp-udr
+        layer: mcp
+        domain: udr
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: DoesNotExist
+      containers:
+      - name: mcp-udr
+        image: image-registry.openshift-image-registry.svc:5000/<your-mcp-namespace>/mcp-udr:latest
+        ports:
+        - containerPort: 8000
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 500m
+            memory: 512Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        volumeMounts:
+        - name: backend-routing
+          mountPath: /config/backend-routing
+          readOnly: true
+      volumes:
+      - name: backend-routing
+        configMap:
+          name: backend-routing
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-udr
+  namespace: <your-mcp-namespace>
+  labels:
+    app: mcp-udr
+    layer: mcp
+    domain: udr
+spec:
+  selector:
+    app: mcp-udr
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+  type: ClusterIP

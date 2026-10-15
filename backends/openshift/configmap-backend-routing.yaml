@@ -1,0 +1,86 @@
+# Backend Routing ConfigMap
+#
+# === SINGLE SOURCE OF TRUTH ===
+#
+# This file in the <your-namespace> (backends) namespace is the CANONICAL
+# ConfigMap. A copy exists in <your-mcp-namespace> (Kubernetes ConfigMaps
+# are namespace-scoped, so MCP servers running in a different namespace
+# need their own copy). After any edit to this file, run:
+#
+#   scripts/sync-backend-routing.sh
+#
+# to propagate changes to the <your-mcp-namespace> copy. Failure to sync
+# causes silent backend routing drift between the two namespaces.
+#
+# === CONSUMER CONTRACT (no-redeploy switching) ===
+#
+# This ConfigMap is intended to be consumed by MCP servers via
+# VOLUME MOUNT (not envFrom/env).
+#
+# Volume-mounted ConfigMaps are updated by the kubelet within ~1 minute of
+# a ConfigMap edit, enabling live switching without pod restart. To achieve
+# this, consumers MUST:
+#   1. Mount the ConfigMap as a volume (not use envFrom or individual env entries)
+#   2. Implement file-watching or periodic re-reading of the mounted file
+#   3. Use the mounted file contents as the backend URL at request time
+#
+# Env-var-based consumption (envFrom or individual env entries) reads values
+# only at pod startup. Changing the ConfigMap with env-var consumers would
+# require a pod restart to take effect, which defeats the point of a
+# no-redeploy switching mechanism.
+#
+# MCP servers MUST use volume-mounted ConfigMap files and implement
+# file-watching or periodic re-reading of the mounted file to achieve live
+# backend switching.
+#
+# === SWITCHING CONTRACT ===
+#
+# To switch a backend URL (e.g., from Prism mock to NextGCore live):
+#   oc patch configmap backend-routing -n <your-namespace> \
+#     --type merge -p '{"data":{"NWDAF_BASE_URL":"http://nextgcore-nwdaf.<your-namespace>.svc.cluster.local:7777"}}'
+#
+# Then run: scripts/sync-backend-routing.sh
+#
+# No pod restart is needed for volume-mounted consumers. The kubelet
+# propagates the change within ~60 seconds (configurable via kubelet
+# syncFrequency).
+#
+# === NWDAF PATH NOTE ===
+#
+# Prism NWDAF (mock) serves analytics at /analytics (Prism strips server base path).
+# NextGCore NWDAF (live) serves at /nnwdaf-analyticsinfo/v1/analytics.
+# Consumers should use the NWDAF_BASE_URL + the appropriate path for their backend.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-routing
+  namespace: <your-namespace>
+  labels:
+    purpose: backend-routing
+data:
+  # TMF API endpoints (Prism mock backends)
+  TMF642_BASE_URL: "http://prism-tmf642.<your-namespace>.svc.cluster.local:4010"
+  TMF628_BASE_URL: "http://prism-tmf628.<your-namespace>.svc.cluster.local:4010"
+  TMF621_BASE_URL: "http://prism-tmf621.<your-namespace>.svc.cluster.local:4010"
+
+  # CAMARA API endpoints (Prism mock backends)
+  CAMARA_BASE_URL: "http://prism-camara.<your-namespace>.svc.cluster.local:4010"
+  CAMARA_RETRIEVAL_BASE_URL: "http://prism-camara-retrieval.<your-namespace>.svc.cluster.local:4010"
+
+  # NWDAF Analytics endpoint (NextGCore live)
+  # Port 7777 = NextGCore SBI port (HTTP/2 h2c)
+  # Full analytics path: /nnwdaf-analyticsinfo/v1/analytics?event-id=NF_LOAD
+  NWDAF_BASE_URL: "http://nextgcore-nwdaf.<your-namespace>.svc.cluster.local:7777"
+
+  # NWDAF Events Subscription endpoint (NextGCore live)
+  # Same host as NWDAF_BASE_URL -- path divergence is handled in code.
+  # NextGCore EventsSubscription uses /nnwdaf-eventssubscription/v1 base path
+  # (different from AnalyticsInfo's /nnwdaf-analyticsinfo/v1).
+  # For Prism, both specs serve at root, so this can match NWDAF_BASE_URL.
+  NWDAF_EVENTS_BASE_URL: "http://nextgcore-nwdaf.<your-namespace>.svc.cluster.local:7777"
+
+  # NWDAF HTTP transport protocol selection
+  # "h2c" = HTTP/2 cleartext prior-knowledge (for NextGCore SBI port)
+  # "http1.1" = standard HTTP/1.1 (for Prism or other HTTP/1.1 backends)
+  # When switching NWDAF to Prism, change this to "http1.1".
+  NWDAF_PROTOCOL: "h2c"

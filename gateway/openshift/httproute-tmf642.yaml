@@ -1,0 +1,20 @@
+# HTTPRoute: route MCP traffic to TMF642 alarm management backend
+# Points to mcp-tmf642 Service in <your-mcp-namespace> (cross-namespace via ReferenceGrant)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp-tmf642-route
+  namespace: <your-gateway-namespace>
+  labels:
+    mcp-server: "true"
+spec:
+  hostnames:
+  - tmf642.mcp.local
+  parentRefs:
+  - name: mcp-gateway
+    namespace: <your-gateway-namespace>
+  rules:
+  - backendRefs:
+    - name: mcp-tmf642
+      namespace: <your-mcp-namespace>
+      port: 8000

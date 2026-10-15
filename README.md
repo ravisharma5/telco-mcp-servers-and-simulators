@@ -1,0 +1,201 @@
+# Telecom MCP Servers, Gateway, and Simulators
+
+MCP servers for a telecom NOC domain — alarms, trouble tickets, performance
+jobs, network analytics, device location, authentication subscription data,
+and read-only CLI access to real network devices — fronted by a single MCP
+Gateway with JWT auth, backed by a mix of OpenAPI mock servers and one real
+simulated network lab. This is the tool layer the
+[SDG pipeline](../telco-tool-calling-sdg-pipeline) generates its training
+data against.
+
+## How it fits together
+
+```
+                         ┌─────────────────────────────┐
+                         │   MCP Gateway (Istio/Envoy)  │
+                         │   JWT auth via Keycloak,     │
+                         │   Kuadrant AuthPolicy        │
+                         └──────────────┬───────────────┘
+                                        │ MCP Streamable HTTP
+        ┌───────────────┬──────────────┼──────────────┬───────────────┐
+        ▼               ▼              ▼              ▼               ▼
+   mcp-tmf621      mcp-tmf628     mcp-tmf642      mcp-nwdaf        mcp-udr
+  (trouble          (perf jobs/   (alarms)       (analytics)   (auth subscription
+   tickets)       tracking recs)                                    data)
+        │               │              │              │               │
+        ▼               ▼              ▼              ▼               ▼
+   Prism mock      Prism mock     Prism mock      NextGCore       NextGCore
+  (OpenAPI spec)  (OpenAPI spec) (OpenAPI spec)   NWDAF NF       UDR NF
+
+        mcp-camara / mcp-camara-device-status          mcp-telecom
+       (location, roaming, reachability,          (real SSH/NETCONF/SNMP
+            network type via CAMARA)                access to a live
+                     │                             Nokia SR Linix lab,
+                     ▼                              via Clabernetes)
+                Prism mock
+               (CAMARA spec)
+```
+
+Everything under `mcp/*/server.py` is a thin FastMCP wrapper generated (and
+hand-finished) from a real OpenAPI/3GPP spec via `mcp/tooling/openapi_to_mcp.py`,
+except `mcp-telecom`, which is its own standalone project — see
+[`mcp/mcp-telecom/README.md`](mcp/mcp-telecom/README.md) for that one, it has
+its own install/usage story independent of this gateway.
+
+## What's a mock and what's real
+
+Worth knowing before you build anything on top of this: `backends/prism/`
+serves canned OpenAPI examples for TMF621/628/642 and CAMARA — real spec
+compliance, fake data, no state. `backends/openshift/nextgcore/` is an
+actual build of [NextGCore](https://github.com/NextgCoreLab/nextgcore), a
+real (if dev-profile) 5G core implementation, backing NWDAF and UDR — real
+NF behavior, but a real core needs real UE/gNB traffic to generate anything
+beyond infrastructure-level metrics, and this deployment doesn't have that
+(more below). `mcp-telecom`'s three routers are the one place with no mock
+at all: real Nokia SR Linix containers, in a real ring topology, running
+real CLI commands over real SSH.
+
+## Deploy order
+
+Namespaces and CRDs first, then the backends, then the gateway, then the
+MCP servers:
+
+```bash
+# 1. Namespaces
+oc apply -f backends/openshift/namespace.yaml
+oc apply -f gateway/openshift/namespace.yaml
+oc apply -f mcp/openshift/namespace.yaml
+
+# 2. Operators the gateway depends on (OpenShift Service Mesh, Kuadrant/
+#    Authorino, cert-manager, Keycloak) -- subscribe and wait for Ready
+#    before anything else, these take a few minutes each
+oc apply -f gateway/openshift/ossm-subscription.yaml
+oc apply -f gateway/openshift/istio-cni.yaml
+oc apply -f gateway/openshift/istio.yaml
+oc apply -f gateway/openshift/cert-manager-subscription.yaml
+oc apply -f gateway/openshift/authorino-subscription.yaml
+oc apply -f gateway/openshift/kuadrant.yaml
+oc apply -f gateway/openshift/keycloak-subscription.yaml
+oc apply -f gateway/openshift/keycloak.yaml
+./gateway/openshift/configure-keycloak.sh
+
+# 3. Backend mocks + NextGCore
+oc apply -f backends/openshift/configmap-backend-routing.yaml
+oc apply -f backends/openshift/   # Prism BuildConfigs + deployments
+oc apply -f backends/openshift/nextgcore/
+
+# 4. MCP Gateway itself
+oc apply -f gateway/openshift/mcp-gateway-subscription.yaml
+oc apply -f gateway/openshift/gateway.yaml
+oc apply -f gateway/openshift/auth-policy.yaml
+oc apply -f gateway/openshift/reference-grant.yaml
+
+# 5. Each MCP server, then its gateway wiring (HTTPRoute + MCPServer/
+#    MCPVirtualServer CRs) -- repeat per domain
+oc apply -f mcp/openshift/mcp-tmf621-deployment.yaml
+oc apply -f gateway/openshift/httproute-tmf621.yaml
+oc apply -f gateway/openshift/mcpsr-tmf621.yaml
+# ...same pattern for tmf628, tmf642, nwdaf, udr, camara, camara-device-status
+oc apply -f gateway/openshift/mcpvs-tmf.yaml
+oc apply -f gateway/openshift/mcpvs-infra.yaml
+
+# 6. mcp-telecom + its Nokia SR Linix lab (needs Clabernetes installed
+#    separately -- see mcp/mcp-telecom/README.md and the comments in
+#    clabernetes-topology-cr.yaml for the exact SCC grants it needs)
+oc apply -f mcp/openshift/mcp-telecom-deployment.yaml
+oc apply -f mcp/openshift/clabernetes-topology-cr.yaml
+oc apply -f gateway/openshift/httproute-telecom.yaml
+oc apply -f gateway/openshift/mcpsr-telecom.yaml
+```
+
+Every manifest here uses `<your-namespace>`/`<your-cluster-domain>`-style
+placeholders instead of a real cluster's values — fill those in for your
+own environment before applying.
+
+## What I learned running this
+
+### Nokia SR Linix got substituted for "SR OS" and nobody noticed for a while
+
+`mcp-telecom`'s device inventory called its three lab routers `nokia_sros`
+for weeks. They were never running SR OS — there's no freely distributable
+SR OS container image, so the lab always ran Nokia SR Linix instead, a
+completely different CLI (YANG-model-driven nested contexts, not SR OS's
+flatter `show router X` shape). The tell was in `containerlab.py` the whole
+time: its vendor-to-image mapping already pointed `nokia_sros` at
+`ghcr.io/nokia/srlinux:latest`. The actual container provisioning was
+always SR Linix; only the CLI-command vendor type was wrong. Fixed by
+adding a real `nokia_srlinux` vendor type end to end — Netmiko platform key
+(`nokia_srl`, not `nokia_srlinux`, a different and unrelated naming
+convention from Containerlab's own "kind" string), command mappings
+verified live against a real device, device inventory, Containerlab
+topology generator. If you're adding a new vendor to `mcp-telecom`, verify
+the literal platform-key string against Netmiko's own supported-platform
+list, not just against whatever string the container image's name suggests
+— the two vocabularies look similar and aren't.
+
+### A Kubernetes pod memory limit doesn't reach into Docker-in-Docker
+
+`mcp-telecom`'s three router pods ran with no memory limit at all for a
+while, and when one finally leaked hard enough to take an entire node down,
+the first fix (a plain Kubernetes `resources.limits.memory` on the pod)
+turned out not to touch the thing actually leaking. Clabernetes' launcher
+runs Docker-in-Docker — `dockerd` inside the pod, spawning the real router
+container as its own nested container. Traced it from the host: `dockerd`
+itself lives inside the pod's own cgroup (correctly bounded by the
+Kubernetes limit), but the real `nokia_srlinux` container it spawns lives in
+its own **top-level** host cgroup (`/sys/fs/cgroup/docker/<id>`) — a
+sibling of `kubepods.slice`, not a child of it, completely outside
+Kubernetes' accounting. The pod-level limit was real, correctly enforced,
+and irrelevant — it was protecting the launcher's own overhead, not the
+router. The actual fix is in `containerlab-topology.yaml`'s per-node
+`memory`/`cpu` fields, which Containerlab passes straight through to the
+inner `docker create`'s `HostConfig`. If you're running anything
+Docker-in-Docker on Kubernetes and trying to bound its memory, check which
+cgroup the *inner* process actually landed in before trusting an outer pod
+limit — `cat /proc/<pid>/cgroup` on the real process, from the host, not
+just reading `memory.current` on the pod's own cgroup, which will look
+perfectly healthy while the real workload runs free.
+
+### NextGCore's AMF never actually binds NGAP
+
+No real or simulated gNB/UE traffic can reach this NextGCore deployment:
+AMF's config declares `ngap.server: address 0.0.0.0, port 38412`, but
+`ss -tln` inside the live pod shows nothing bound on that port at all. Same
+class of bug as AMF/UDM's SBI binding to loopback despite declaring
+`0.0.0.0` — this dev-profile build consistently declares config sections it
+doesn't fully implement. Practical consequence: NWDAF only ever returns
+real data for the `NF_LOAD` event type (pure infra-level metrics); every
+per-UE/per-NF analytics type (`ABNORMAL_BEHAVIOUR`, `UE_MOBILITY`,
+`UE_COMMUNICATION`, etc.) returns HTTP 204 forever, because there's no real
+UE session data to report on. Deploying a gNB/UE simulator
+([nextgsim](https://github.com/NextgCoreLab/nextgsim)) to fix this was
+investigated and abandoned — it can't register with an AMF that isn't
+listening, and that isn't a config problem, it's unimplemented behavior in
+the NF binary itself. If your seed scenarios ask NWDAF for anything beyond
+`NF_LOAD`, expect empty results on this deployment.
+
+### An h2c client bug silently broke every NWDAF call in production
+
+`mcp-nwdaf` and `mcp-udr` both talk to NextGCore over HTTP/2 h2c (all SBI
+endpoints are h2c-only, no TLS, no HTTP/1.1 fallback). The straightforward
+implementation — an `httpx` `AsyncClient` wrapping a raw `httpcore`
+connection pool as its transport — hits a real bug in the pinned
+`httpx`/`httpcore` versions: the pool calls `request.url.scheme.decode()` on
+a value `httpx` already passes as a plain `str`, raising `AttributeError`
+on every single request. Confirmed against the live NextGCore backend: raw
+TCP connects fine, only the httpx/httpcore h2c translation path fails,
+meaning every NWDAF analytics call had been failing in production the whole
+time this was in place. `mcp/udr/server.py`'s `_H2CClient` drives `httpcore`'s
+connection pool directly instead, bypassing the broken layer — `mcp/nwdaf/server.py`
+has the same fix now. If you're adding another h2c-only backend here, start
+from one of these two, not from a plain `httpx.AsyncClient`.
+
+### ConfigMap-watched backend URLs need an SSRF check, not just a format check
+
+Every server here reads its backend base URL from a ConfigMap, watched live
+so the URL can change without a pod restart — useful for pointing a server
+at a different mock or a different NextGCore instance on the fly. That also
+means a malicious or mistaken ConfigMap value could point a server at an
+arbitrary internal address. Every server validates the value starts with
+`http://` or `https://` before using it — a minimal check, but it's there on
+purpose, not an oversight to clean up.

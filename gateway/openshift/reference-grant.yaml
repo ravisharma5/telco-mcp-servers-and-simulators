@@ -1,0 +1,17 @@
+# ReferenceGrant: allow HTTPRoutes in <your-gateway-namespace> to reference
+# Services in <your-mcp-namespace> (cross-namespace backend routing).
+# This resource lives in the TARGET namespace (<your-mcp-namespace>), not the gateway namespace.
+# Reference: Gateway API cross-namespace ReferenceGrant (Pitfall 7 in 03-RESEARCH.md)
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-gateway-to-mcp
+  namespace: <your-mcp-namespace>
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    namespace: <your-gateway-namespace>
+  to:
+  - group: ""
+    kind: Service
