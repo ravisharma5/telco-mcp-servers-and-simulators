@@ -119,28 +119,74 @@ genuinely OpenShift-specific. If you're standing this up on a bare
 Kubernetes cluster (a single VM, kubeadm, k3s, whatever), here's what
 changes:
 
+I'm deliberately not handing you a block of `helm install` commands to copy
+and run — operator install commands change chart repos, release names, and
+flags often enough that a command I don't verify live has a real chance of
+being subtly wrong in a way that's more confusing than no command at all.
+What follows is grounded in what this repo's own manifests actually pin, not
+guessed, with an explicit note wherever I can't vouch for the exact command.
+
+**Gateway API CRDs** — OpenShift ships these bundled with OSSM; plain k8s
+doesn't have them by default. Install the standard channel before anything
+else here:
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/latest/download/standard-install.yaml
+```
+
 **Swap these for their upstream equivalent** — same open-source project,
 different install mechanism:
-- `gateway/openshift/ossm-subscription.yaml`, `istio.yaml`, `istio-cni.yaml`
-  install OpenShift Service Mesh (Red Hat's Istio distribution, via the Sail
-  Operator). On plain k8s, install upstream Istio directly with `istioctl`
-  or its Helm chart instead.
-- `cert-manager-subscription.yaml`, `authorino-subscription.yaml`,
-  `rhcl-deps-subscription.yaml` are all OLM `Subscription` objects pulling
-  from `redhat-operators` in `openshift-marketplace` — a catalog that only
-  exists on OpenShift. cert-manager and Authorino are both plain open-source
-  projects with their own Helm charts; install those directly instead of
-  going through OLM.
+
+- `ossm-subscription.yaml`, `istio.yaml`, `istio-cni.yaml` install OpenShift
+  Service Mesh (Red Hat's Istio distribution, via the Sail Operator). On
+  plain k8s, install upstream Istio with the `GatewayAPI` support enabled:
+
+  ```bash
+  istioctl install --set profile=minimal -y
+  ```
+
+  That's Istio's own standard quickstart command, not something specific to
+  this project — check `istioctl x precheck` first and confirm whatever
+  Istio version you install supports `gatewayClassName: istio` directly
+  (current releases do).
+
+- `cert-manager-subscription.yaml` installs Red Hat's cert-manager operator
+  build. The version actually pinned here is **cert-manager v1.20.1** (see
+  that file's own comment) — install the same upstream version so you're
+  not debugging a version-skew problem that has nothing to do with this
+  project:
+
+  ```bash
+  helm repo add jetstack https://charts.jetstack.io --force-update
+  helm install cert-manager jetstack/cert-manager \
+    --namespace cert-manager --create-namespace \
+    --version v1.20.1 --set crds.enabled=true
+  ```
+
+- `authorino-subscription.yaml` and `rhcl-deps-subscription.yaml`
+  (`dns-operator`, `limitador-operator`, `rhcl-operator`) are Red Hat's
+  packaging of upstream Kuadrant components — `rhcl-operator` specifically
+  is Red Hat's build of the open-source `kuadrant-operator`, which bundles
+  Authorino and Limitador itself. Kuadrant publishes its own Helm-based
+  install docs at kuadrant.io; I haven't run that exact path myself, only
+  the Red Hat OperatorHub one, so verify the current chart name and repo
+  URL there rather than trusting a command from me.
+
 - `keycloak-subscription.yaml`/`keycloak.yaml` use Red Hat's build of the
-  Keycloak Operator. The upstream Keycloak Operator is the same CRDs
-  (`k8s.keycloak.org/v2alpha1`) and works on any Kubernetes cluster — install
-  that build instead.
+  Keycloak Operator, pinned to **Keycloak 26.x** (`channel: stable-v26`).
+  The upstream Keycloak Operator uses the same CRDs
+  (`k8s.keycloak.org/v2alpha1`) and the same `Keycloak`/`KeycloakRealmImport`
+  manifests in `keycloak.yaml` should apply unchanged once the operator
+  itself is installed — follow the Keycloak Operator's own install guide for
+  the current command, matching the 26.x line specifically.
+
 - The MCP Gateway CRDs (`mcp.kuadrant.io/v1alpha1` — `MCPServerRegistration`,
-  `MCPVirtualServer`) come from the Kuadrant project, which is open source.
-  We only ever installed it through `mcp-gateway-subscription.yaml`'s Red
-  Hat OperatorHub channel, though, so I can't personally confirm the exact
-  install path for a plain cluster — check Kuadrant's own docs
-  (kuadrant.io) before assuming it's a straight swap like the others.
+  `MCPVirtualServer`) come from the Kuadrant project too. We only ever
+  installed this through `mcp-gateway-subscription.yaml`'s Red Hat
+  OperatorHub channel, so I genuinely can't confirm whether it ships in
+  Kuadrant's own open-source releases yet or is still Red Hat preview-only —
+  check Kuadrant's release notes before assuming it's a straight swap like
+  the others.
 
 **Drop these, they're redundant outside OpenShift:**
 - `gateway/openshift/gateway.yaml`'s `route.openshift.io/v1` Route object.
@@ -158,9 +204,14 @@ different install mechanism:
   turned on Pod Security Admission. In practice this means a stock
   Kubernetes namespace already allows the privileged pods Clabernetes and
   the NextGCore UPF need, with no extra grant at all. If you *have* enabled
-  Pod Security Admission, label the namespace
-  `pod-security.kubernetes.io/enforce: privileged` instead of hunting for an
-  SCC equivalent.
+  Pod Security Admission, label the namespace instead of hunting for an SCC
+  equivalent — this is a real, stable kubectl command, not something that
+  drifts between Kubernetes versions:
+
+  ```bash
+  kubectl label namespace <your-namespace> \
+    pod-security.kubernetes.io/enforce=privileged --overwrite
+  ```
 
 Everything else — the MCP servers themselves, the Prism mocks, the
 NextGCore NFs, the `HTTPRoute`/`Gateway` objects (standard Gateway API, not
