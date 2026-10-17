@@ -108,6 +108,16 @@ spec:
       #      in this image's binary: `yaml:"memory,omitempty"`/`yaml:"cpu,omitempty"`)
       #      pass straight through to the inner `docker create`'s HostConfig, which is
       #      the only thing that actually constrains this container's real cgroup.
+      #   4. 2026-10-15: bumped 3gb -> 6gb ahead of a longer, higher-volume pipeline
+      #      run (concurrency 8->16). More concurrent tool calls means more overlapping
+      #      SSH/CLI sessions against r1/r2/r3, and the 2026-10-14 finding above already
+      #      showed a fresh instance idling at ~99% of a 2Gi cap within 10 minutes with
+      #      zero traffic -- 3gb had only modest headroom over that idle baseline. This
+      #      doesn't fix the underlying leak (still not root-caused inside SR Linux/
+      #      Clabernetes itself), it just gives more room to run before the per-node
+      #      OOM-restart kicks in. The outer spec.deployment.resources pod limit (4Gi)
+      #      was left as-is -- it bounds a genuinely different cgroup (the launcher's
+      #      dockerd/containerd overhead), not this.
       #
       # Deploy:
       #   sudo containerlab deploy -t containerlab-topology.yaml
@@ -133,17 +143,17 @@ spec:
           r1:
             kind: nokia_srlinux
             image: ghcr.io/nokia/srlinux:latest
-            memory: 3gb
+            memory: 6gb
             cpu: 2
           r2:
             kind: nokia_srlinux
             image: ghcr.io/nokia/srlinux:latest
-            memory: 3gb
+            memory: 6gb
             cpu: 2
           r3:
             kind: nokia_srlinux
             image: ghcr.io/nokia/srlinux:latest
-            memory: 3gb
+            memory: 6gb
             cpu: 2
         links:
         - endpoints:

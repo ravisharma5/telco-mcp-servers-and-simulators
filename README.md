@@ -112,6 +112,60 @@ Every manifest here uses `<your-namespace>`/`<your-cluster-domain>`-style
 placeholders instead of a real cluster's values — fill those in for your
 own environment before applying.
 
+## Running this on plain Kubernetes, not OpenShift
+
+Everything here was built and tested against OpenShift, and a chunk of it is
+genuinely OpenShift-specific. If you're standing this up on a bare
+Kubernetes cluster (a single VM, kubeadm, k3s, whatever), here's what
+changes:
+
+**Swap these for their upstream equivalent** — same open-source project,
+different install mechanism:
+- `gateway/openshift/ossm-subscription.yaml`, `istio.yaml`, `istio-cni.yaml`
+  install OpenShift Service Mesh (Red Hat's Istio distribution, via the Sail
+  Operator). On plain k8s, install upstream Istio directly with `istioctl`
+  or its Helm chart instead.
+- `cert-manager-subscription.yaml`, `authorino-subscription.yaml`,
+  `rhcl-deps-subscription.yaml` are all OLM `Subscription` objects pulling
+  from `redhat-operators` in `openshift-marketplace` — a catalog that only
+  exists on OpenShift. cert-manager and Authorino are both plain open-source
+  projects with their own Helm charts; install those directly instead of
+  going through OLM.
+- `keycloak-subscription.yaml`/`keycloak.yaml` use Red Hat's build of the
+  Keycloak Operator. The upstream Keycloak Operator is the same CRDs
+  (`k8s.keycloak.org/v2alpha1`) and works on any Kubernetes cluster — install
+  that build instead.
+- The MCP Gateway CRDs (`mcp.kuadrant.io/v1alpha1` — `MCPServerRegistration`,
+  `MCPVirtualServer`) come from the Kuadrant project, which is open source.
+  We only ever installed it through `mcp-gateway-subscription.yaml`'s Red
+  Hat OperatorHub channel, though, so I can't personally confirm the exact
+  install path for a plain cluster — check Kuadrant's own docs
+  (kuadrant.io) before assuming it's a straight swap like the others.
+
+**Drop these, they're redundant outside OpenShift:**
+- `gateway/openshift/gateway.yaml`'s `route.openshift.io/v1` Route object.
+  It only exists to bridge OpenShift's default HAProxy ingress to the
+  Gateway API's own LoadBalancer Service. On plain k8s, that LoadBalancer
+  Service (created automatically once the `istio` GatewayClass is live) is
+  already your external entry point. If your cluster has no cloud
+  LoadBalancer controller (true for most single-VM setups), you'll want
+  MetalLB or a NodePort instead, not a Route.
+- Every `oc adm policy add-scc-to-user` command and the custom
+  `SecurityContextConstraints` object in
+  `backends/openshift/nextgcore/scc-nextgcore-upf.yaml`.
+  SecurityContextConstraints is an OpenShift-only concept — plain
+  Kubernetes has no equivalent admission layer unless you've deliberately
+  turned on Pod Security Admission. In practice this means a stock
+  Kubernetes namespace already allows the privileged pods Clabernetes and
+  the NextGCore UPF need, with no extra grant at all. If you *have* enabled
+  Pod Security Admission, label the namespace
+  `pod-security.kubernetes.io/enforce: privileged` instead of hunting for an
+  SCC equivalent.
+
+Everything else — the MCP servers themselves, the Prism mocks, the
+NextGCore NFs, the `HTTPRoute`/`Gateway` objects (standard Gateway API, not
+OpenShift-specific) — is plain Kubernetes and should apply unchanged.
+
 ## What I learned running this
 
 ### Nokia SR Linix got substituted for "SR OS" and nobody noticed for a while
