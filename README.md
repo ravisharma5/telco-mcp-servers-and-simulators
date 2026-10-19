@@ -1,8 +1,8 @@
 # Telecom MCP Servers, Gateway, and Simulators
 
-MCP servers for a telecom NOC domain — alarms, trouble tickets, performance
+MCP servers for a telecom NOC domain that includes alarms, trouble tickets, performance
 jobs, network analytics, device location, authentication subscription data,
-and read-only CLI access to real network devices — fronted by a single MCP
+and read-only CLI access to real network devices. These are fronted by a single MCP
 Gateway with JWT auth, backed by a mix of OpenAPI mock servers and one real
 simulated network lab. This is the tool layer the
 [SDG pipeline](https://github.com/ravisharma5/telco-tool-calling-sdg-pipeline)
@@ -30,7 +30,7 @@ generates its training data against.
         mcp-camara / mcp-camara-device-status          mcp-telecom
        (location, roaming, reachability,          (real SSH/NETCONF/SNMP
             network type via CAMARA)                access to a live
-                     │                             Nokia SR Linix lab,
+                     │                             Nokia SR Linux lab,
                      ▼                              via Clabernetes)
                 Prism mock
                (CAMARA spec)
@@ -38,7 +38,7 @@ generates its training data against.
 
 Everything under `mcp/*/server.py` is a thin FastMCP wrapper generated (and
 hand-finished) from a real OpenAPI/3GPP spec via `mcp/tooling/openapi_to_mcp.py`,
-except `mcp-telecom`, which is its own standalone project — see
+except `mcp-telecom`, which is its own standalone project; please see
 [`mcp/mcp-telecom/README.md`](mcp/mcp-telecom/README.md) for that one, it has
 its own install/usage story independent of this gateway.
 
@@ -52,7 +52,7 @@ real (if dev-profile) 5G core implementation, backing NWDAF and UDR — real
 NF behavior, but a real core needs real UE/gNB traffic to generate anything
 beyond infrastructure-level metrics, and this deployment doesn't have that
 (more below). `mcp-telecom`'s three routers are the one place with no mock
-at all: real Nokia SR Linix containers, in a real ring topology, running
+at all: real Nokia SR Linux containers, in a real ring topology, running
 real CLI commands over real SSH.
 
 ## Deploy order
@@ -99,7 +99,7 @@ oc apply -f gateway/openshift/mcpsr-tmf621.yaml
 oc apply -f gateway/openshift/mcpvs-tmf.yaml
 oc apply -f gateway/openshift/mcpvs-infra.yaml
 
-# 6. mcp-telecom + its Nokia SR Linix lab (needs Clabernetes installed
+# 6. mcp-telecom + its Nokia SR Linux lab (needs Clabernetes installed
 #    separately -- see mcp/mcp-telecom/README.md and the comments in
 #    clabernetes-topology-cr.yaml for the exact SCC grants it needs)
 oc apply -f mcp/openshift/mcp-telecom-deployment.yaml
@@ -219,16 +219,16 @@ OpenShift-specific) — is plain Kubernetes and should apply unchanged.
 
 ## What I learned running this
 
-### Nokia SR Linix got substituted for "SR OS" and nobody noticed for a while
+### Nokia SR Linux got substituted for "SR OS" and nobody noticed for a while
 
 `mcp-telecom`'s device inventory called its three lab routers `nokia_sros`
 for weeks. They were never running SR OS — there's no freely distributable
-SR OS container image, so the lab always ran Nokia SR Linix instead, a
+SR OS container image, so the lab always ran Nokia SR Linux instead, a
 completely different CLI (YANG-model-driven nested contexts, not SR OS's
 flatter `show router X` shape). The tell was in `containerlab.py` the whole
 time: its vendor-to-image mapping already pointed `nokia_sros` at
 `ghcr.io/nokia/srlinux:latest`. The actual container provisioning was
-always SR Linix; only the CLI-command vendor type was wrong. Fixed by
+always SR Linux; only the CLI-command vendor type was wrong. Fixed by
 adding a real `nokia_srlinux` vendor type end to end — Netmiko platform key
 (`nokia_srl`, not `nokia_srlinux`, a different and unrelated naming
 convention from Containerlab's own "kind" string), command mappings
@@ -324,7 +324,7 @@ This is mostly glue and deployment plumbing around other people's real work:
 - [Containerlab](https://containerlab.dev/) and
   [Clabernetes](https://github.com/srl-labs/clabernetes) (both SRL Labs) —
   the network-topology tooling and its Kubernetes operator that make the
-  Nokia SR Linix lab possible at all, and [Nokia SR
+  Nokia SR Linux lab possible at all, and [Nokia SR
   Linux](https://www.nokia.com/ip-networks/service-router-linux-NOS/) itself
   for shipping a freely distributable, genuinely real NOS image.
 - [Netmiko](https://github.com/ktbyers/netmiko) — the multi-vendor device
