@@ -45,8 +45,12 @@ its own install/usage story independent of this gateway.
 ## What's a mock and what's real
 
 Worth knowing before you build anything on top of this: `backends/prism/`
-serves canned OpenAPI examples for TMF621/628/642 and CAMARA — real spec
-compliance, fake data, no state. `backends/openshift/nextgcore/` is an
+serves canned OpenAPI examples for TMF628/642 and CAMARA — real spec
+compliance, fake data, no state. TMF621 (trouble tickets) instead uses
+`backends/tmf621-mock/`, a small stateful mock: a create returns a new
+ticket ID, and later gets, lists and patches reflect it. Prism's static mode
+returned the same example ticket for every call, which taught a model to
+cite that one ID. The mock's state is in memory and resets on restart. `backends/openshift/nextgcore/` is an
 actual build of [NextGCore](https://github.com/NextgCoreLab/nextgcore), a
 real (if dev-profile) 5G core implementation, backing NWDAF and UDR — real
 NF behavior, but a real core needs real UE/gNB traffic to generate anything
@@ -54,6 +58,15 @@ beyond infrastructure-level metrics, and this deployment doesn't have that
 (more below). `mcp-telecom`'s three routers are the one place with no mock
 at all: real Nokia SR Linux containers, in a real ring topology, running
 real CLI commands over real SSH.
+
+### TMF field names in tool schemas
+
+TMF specs name fields `@type`, `@baseType`, `@schemaLocation` and
+`@referredType`. LangChain-based MCP clients (including Langflow) silently
+drop arguments whose names start with `@`, so the TMF MCP servers expose
+them as `at_type`, `at_baseType`, and so on, and translate them back to the
+`@` form before calling the backend. `patchTroubleTicket` takes the ticket
+ID as plain `id`.
 
 ## Deploy order
 
@@ -81,7 +94,8 @@ oc apply -f gateway/openshift/keycloak.yaml
 
 # 3. Backend mocks + NextGCore
 oc apply -f backends/openshift/configmap-backend-routing.yaml
-oc apply -f backends/openshift/   # Prism BuildConfigs + deployments
+oc apply -f backends/openshift/   # Prism + tmf621-mock BuildConfigs and deployments
+oc start-build tmf621-mock --from-dir=backends/ -n <your-namespace> --follow
 oc apply -f backends/openshift/nextgcore/
 
 # 4. MCP Gateway itself
@@ -333,7 +347,7 @@ This is mostly glue and deployment plumbing around other people's real work:
   framework every server here (except `mcp-telecom`, which predates and
   doesn't use it) is generated against.
 - [Prism](https://github.com/stoplightio/prism) — the OpenAPI mock server
-  behind TMF621/628/642 and CAMARA.
+  behind TMF628/642 and CAMARA (and the fallback for TMF621).
 - [TM Forum Open APIs](https://github.com/tmforum-apis),
   [CAMARA Project](https://github.com/camaraproject), and 3GPP specs via
   [jdegre/5GC_APIs](https://github.com/jdegre/5GC_APIs) — the real,
